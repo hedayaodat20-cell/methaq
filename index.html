@@ -4,6 +4,10 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>ميثاق الحفظ  </title>
+    <script>
+        // 🔔 رابط خادم التذكير اليومي (Cloudflare Worker) — استبدليه بعد النشر
+        const WORKER_URL = 'https://methaq-push.hedayaodat20.workers.dev';
+    </script>
     <!-- Tailwind CSS -->
     <script src="https://cdn.tailwindcss.com"></script>
     <!-- Google Fonts for Elegant Arabic Typography -->
@@ -267,6 +271,20 @@
                             <span class="text-[10px] text-espresso-600 block font-bold mb-1">إجمالي الآيات المحفوظة:</span>
                             <span id="totalVersesLabel" class="text-xl font-black text-gold-dark">٠ آية</span>
                         </div>
+                    </div>
+
+                    <!-- 🔔 التذكير اليومي (Web Push) -->
+                    <div id="reminderSection" class="pt-4 border-t border-parchment-200 space-y-3">
+                        <div class="flex justify-between items-center">
+                            <label for="reminderTimeInput" class="block text-xs text-espresso-800 font-bold">تذكير يومي 🔔</label>
+                            <span id="reminderStatusBadge" class="text-[10px] font-extrabold px-2.5 py-1 rounded-full border bg-parchment-100 text-espresso-600 border-parchment-200">غير مفعّل</span>
+                        </div>
+                        <div class="flex items-center gap-2">
+                            <input type="time" id="reminderTimeInput" value="20:00" step="900" onchange="onReminderTimeChange(this.value)" class="flex-1 min-w-0 bg-parchment-50 text-center text-espresso-950 p-3 rounded-xl border border-parchment-200 focus:outline-none focus:border-gold-medium transition font-bold text-sm">
+                            <button id="reminderToggleBtn" onclick="toggleDailyReminder()" class="gold-gradient-bg hover:opacity-95 text-espresso-950 px-4 py-3 rounded-xl text-xs font-black transition-all active:scale-95 shadow-sm whitespace-nowrap">تفعيل التذكير</button>
+                        </div>
+                        <p id="reminderHint" class="hidden text-[11px] leading-relaxed font-bold text-espresso-700 bg-parchment-100 p-3 rounded-xl border border-parchment-200"></p>
+                        <button id="reminderTestBtn" onclick="sendTestReminder()" class="hidden text-[11px] text-gold-dark font-extrabold underline underline-offset-4 hover:text-espresso-900 transition">إرسال إشعار تجريبي</button>
                     </div>
                 </div>
 
@@ -810,6 +828,209 @@
     </script>
 <script>
 if ('serviceWorker' in navigator) { navigator.serviceWorker.register('sw.js'); }
+</script>
+<script>
+/* ==========================
+   🔔 التذكير اليومي (Web Push)
+   الإعدادات محفوظة في مفتاح مستقل حتى لا تتأثر حالة الحفظ الأساسية
+========================== */
+const REMINDER_KEY = 'methaq_daily_reminder';
+let reminderBusy = false;
+
+function getReminderSettings() {
+    try { return Object.assign({ enabled: false, time: '20:00' }, JSON.parse(localStorage.getItem(REMINDER_KEY) || '{}')); }
+    catch (e) { return { enabled: false, time: '20:00' }; }
+}
+function saveReminderSettings(s) { localStorage.setItem(REMINDER_KEY, JSON.stringify(s)); }
+
+function isIOSDevice() {
+    return /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+}
+function isStandaloneApp() {
+    return window.navigator.standalone === true || (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches);
+}
+function pushSupported() {
+    return ('serviceWorker' in navigator) && ('PushManager' in window) && ('Notification' in window);
+}
+function workerConfigured() {
+    return typeof WORKER_URL === 'string' && !WORKER_URL.includes('YOUR-SUBDOMAIN');
+}
+function userTimeZone() {
+    try { return Intl.DateTimeFormat().resolvedOptions().timeZone || 'Asia/Amman'; } catch (e) { return 'Asia/Amman'; }
+}
+function urlBase64ToUint8Array(b64) {
+    const padding = '='.repeat((4 - b64.length % 4) % 4);
+    const raw = atob((b64 + padding).replace(/-/g, '+').replace(/_/g, '/'));
+    return Uint8Array.from(raw, c => c.charCodeAt(0));
+}
+async function workerPost(path, data) {
+    const res = await fetch(WORKER_URL + path, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data), cache: 'no-store'
+    });
+    if (!res.ok) throw new Error('worker ' + path + ' ' + res.status);
+    return res.json();
+}
+
+function setReminderHint(text) {
+    const el = document.getElementById('reminderHint');
+    if (!el) return;
+    if (text) { el.textContent = text; el.classList.remove('hidden'); }
+    else { el.textContent = ''; el.classList.add('hidden'); }
+}
+
+function renderReminderUI() {
+    const s = getReminderSettings();
+    const btn = document.getElementById('reminderToggleBtn');
+    const badge = document.getElementById('reminderStatusBadge');
+    const input = document.getElementById('reminderTimeInput');
+    const testBtn = document.getElementById('reminderTestBtn');
+    if (!btn) return;
+    input.value = s.time;
+    if (s.enabled) {
+        btn.textContent = 'إيقاف التذكير';
+        btn.className = 'bg-parchment-100 hover:bg-parchment-200 text-espresso-950 border border-parchment-200 px-4 py-3 rounded-xl text-xs font-black transition-all active:scale-95 shadow-sm whitespace-nowrap';
+        badge.textContent = 'مفعّل ✓';
+        badge.className = 'text-[10px] font-extrabold px-2.5 py-1 rounded-full border bg-gold-dark/10 text-gold-dark border-gold-dark/20';
+        testBtn.classList.remove('hidden');
+    } else {
+        btn.textContent = 'تفعيل التذكير';
+        btn.className = 'gold-gradient-bg hover:opacity-95 text-espresso-950 px-4 py-3 rounded-xl text-xs font-black transition-all active:scale-95 shadow-sm whitespace-nowrap';
+        badge.textContent = 'غير مفعّل';
+        badge.className = 'text-[10px] font-extrabold px-2.5 py-1 rounded-full border bg-parchment-100 text-espresso-600 border-parchment-200';
+        testBtn.classList.add('hidden');
+    }
+    btn.disabled = reminderBusy;
+    btn.classList.toggle('opacity-60', reminderBusy);
+
+    if (isIOSDevice() && !isStandaloneApp()) {
+        setReminderHint('على الآيفون: أضيفي التطبيق للشاشة الرئيسية من زر المشاركة أولًا');
+    } else if (!pushSupported()) {
+        setReminderHint('هذا المتصفح لا يدعم الإشعارات. جرّبي متصفحًا آخر أو ثبّتي التطبيق.');
+    } else if ('Notification' in window && Notification.permission === 'denied') {
+        setReminderHint('الإشعارات محظورة لهذا التطبيق. فعّليها من إعدادات الجهاز ثم أعيدي المحاولة.');
+    } else {
+        setReminderHint('');
+    }
+}
+
+async function getOrCreatePushSubscription() {
+    const reg = await navigator.serviceWorker.ready;
+    let sub = await reg.pushManager.getSubscription();
+    if (sub) return sub;
+    const res = await fetch(WORKER_URL + '/vapid-public-key', { cache: 'no-store' });
+    if (!res.ok) throw new Error('vapid key ' + res.status);
+    const { publicKey } = await res.json();
+    return reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: urlBase64ToUint8Array(publicKey) });
+}
+
+async function registerReminderWithWorker(time) {
+    const sub = await getOrCreatePushSubscription();
+    await workerPost('/subscribe', { subscription: sub.toJSON(), time: time, tz: userTimeZone() });
+    return sub;
+}
+
+async function toggleDailyReminder() {
+    if (reminderBusy) return;
+    const s = getReminderSettings();
+    if (s.enabled) return disableDailyReminder();
+
+    if (isIOSDevice() && !isStandaloneApp()) {
+        renderReminderUI();
+        showToast('ثبّتي التطبيق أولًا 📲', 'على الآيفون: أضيفي التطبيق للشاشة الرئيسية من زر المشاركة أولًا', '🔔');
+        return;
+    }
+    if (!pushSupported()) { renderReminderUI(); return; }
+    if (!workerConfigured()) {
+        showToast('التذكير غير جاهز بعد', 'لم يتم ربط خادم التذكير (WORKER_URL) بعد.', '⚙️');
+        return;
+    }
+
+    // يجب طلب الإذن مباشرة داخل لمسة الزر (شرط سفاري على الآيفون)
+    let permission;
+    try { permission = await Notification.requestPermission(); } catch (e) { permission = Notification.permission; }
+    if (permission !== 'granted') {
+        renderReminderUI();
+        showToast('لم يتم السماح بالإشعارات', 'اسمحي بالإشعارات حتى يصلكِ تذكير وردكِ اليومي.', '🔕');
+        return;
+    }
+
+    reminderBusy = true; renderReminderUI();
+    try {
+        const time = document.getElementById('reminderTimeInput').value || s.time || '20:00';
+        await registerReminderWithWorker(time);
+        saveReminderSettings({ enabled: true, time: time });
+        showToast('تم تفعيل التذكير 🤍', 'سيصلكِ تذكير بوردكِ كل يوم الساعة ' + time + ' بإذن الله.', '🔔');
+    } catch (e) {
+        console.error('reminder subscribe failed', e);
+        showToast('تعذّر تفعيل التذكير', 'تأكدي من الاتصال بالإنترنت ثم حاولي مرة أخرى.', '⚠️');
+    } finally {
+        reminderBusy = false; renderReminderUI();
+    }
+}
+
+async function disableDailyReminder() {
+    reminderBusy = true; renderReminderUI();
+    try {
+        if (pushSupported()) {
+            const reg = await navigator.serviceWorker.ready;
+            const sub = await reg.pushManager.getSubscription();
+            if (sub) {
+                if (workerConfigured()) { try { await workerPost('/unsubscribe', { endpoint: sub.endpoint }); } catch (e) { console.warn(e); } }
+                await sub.unsubscribe();
+            }
+        }
+        const s = getReminderSettings();
+        saveReminderSettings({ enabled: false, time: s.time });
+        showToast('تم إيقاف التذكير', 'يمكنكِ تفعيله من جديد في أي وقت.', '🌙');
+    } catch (e) {
+        console.error('reminder unsubscribe failed', e);
+    } finally {
+        reminderBusy = false; renderReminderUI();
+    }
+}
+
+async function onReminderTimeChange(value) {
+    if (!/^\d{2}:\d{2}$/.test(value)) return;
+    const s = getReminderSettings();
+    saveReminderSettings({ enabled: s.enabled, time: value });
+    if (!s.enabled || !workerConfigured() || !pushSupported()) return;
+    try {
+        await registerReminderWithWorker(value);
+        showToast('تم تحديث الموعد ⏰', 'سيصلكِ التذكير يوميًا الساعة ' + value + '.', '🔔');
+    } catch (e) {
+        console.error('reminder time update failed', e);
+        showToast('تعذّر تحديث الموعد', 'تأكدي من الاتصال بالإنترنت ثم حاولي مرة أخرى.', '⚠️');
+    }
+}
+
+async function sendTestReminder() {
+    if (!workerConfigured() || !pushSupported()) return;
+    try {
+        const reg = await navigator.serviceWorker.ready;
+        const sub = await reg.pushManager.getSubscription();
+        if (!sub) throw new Error('no subscription');
+        await workerPost('/test', { endpoint: sub.endpoint });
+        showToast('تم الإرسال ✨', 'سيظهر الإشعار التجريبي خلال لحظات.', '🔔');
+    } catch (e) {
+        console.error('test push failed', e);
+        showToast('تعذّر إرسال التجربة', 'جرّبي إيقاف التذكير وتفعيله من جديد.', '⚠️');
+    }
+}
+
+// عند فتح التطبيق: مزامنة الاشتراك مع الخادم (يعالج تغيّر الاشتراك أو سحب الإذن)
+async function syncReminderOnLoad() {
+    renderReminderUI();
+    const s = getReminderSettings();
+    if (!s.enabled || !pushSupported() || !workerConfigured()) return;
+    if (Notification.permission !== 'granted') {
+        saveReminderSettings({ enabled: false, time: s.time });
+        renderReminderUI();
+        return;
+    }
+    try { await registerReminderWithWorker(s.time); } catch (e) { console.warn('reminder sync failed', e); }
+}
+
+window.addEventListener('load', syncReminderOnLoad);
 </script>
 </body>
 </html>
