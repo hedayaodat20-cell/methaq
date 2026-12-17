@@ -1,4 +1,4 @@
-const CACHE='methaq-v2';
+const CACHE='methaq-v3';
 self.addEventListener('install',e=>{e.waitUntil(caches.open(CACHE).then(c=>c.addAll(['./','./index.html','./manifest.json','./icon-192.png','./icon-512.png'])));self.skipWaiting();});
 self.addEventListener('activate',e=>{e.waitUntil(caches.keys().then(k=>Promise.all(k.filter(x=>x!==CACHE).map(x=>caches.delete(x)))));self.clients.claim();});
 self.addEventListener('fetch',e=>{
@@ -16,7 +16,7 @@ self.addEventListener('push',e=>{
   const title=data.title||'ميثاق الحفظ';
   const scope=self.registration.scope;
   e.waitUntil(self.registration.showNotification(title,{
-    body:data.body||'حان وقت وردك اليوم 🤍 خطوة صغيرة كل يوم',
+    body:data.body||'لا تنسي وردك اليوم 🤍',
     icon:new URL('icon-192.png',scope).href,
     badge:new URL('icon-192.png',scope).href,
     dir:'rtl',
